@@ -1,7 +1,14 @@
+# Archivos de Python
 __pycache__/
 *.pyc
+
+# Notebooks de Jupyter
 .ipynb_checkpoints/
+
+# Variables de entorno y entornos virtuales
 .env
 .venv/
 venv/
+
+# Archivos del sistema
 .DS_Store
