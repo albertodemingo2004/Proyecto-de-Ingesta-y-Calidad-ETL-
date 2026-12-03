@@ -12,3 +12,19 @@ venv/
 
 # Archivos del sistema
 .DS_Store
+Thumbs.db
+
+# Datos originales: no se suben al repositorio.
+# Se descargan de los enlaces del README y se dejan en el volumen de
+# Unity Catalog, como pide el enunciado.
+*.csv
+*.xls
+*.xlsx
+*.json
+*.parquet
+
+# Excepciones: las muestras pequenas de prueba y la configuracion de
+# Databricks si se pueden versionar
+!muestras/*.csv
+!muestras/*.json
+!.databricks/**
