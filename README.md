@@ -55,11 +55,20 @@ El conjunto de accidentes es responsabilidad de la Dirección General de la Poli
 │   ├── 02_perfilado.ipynb           # perfilado y diagnóstico de calidad
 │   ├── 03_transformacion_silver.ipynb
 │   └── 04_metricas_calidad.ipynb
-├── evidencias/                      # exportaciones HTML de los notebooks ejecutados
-├── docs/                            # memoria, diagramas e informe de calidad
-├── src/                             # funciones reutilizables
-└── muestras/                        # muestras pequeñas de datos para pruebas
+├── evidencias/                      # exportaciones HTML de los 5 notebooks ejecutados
+│   ├── 00_config.html
+│   ├── 01_extraccion_bronze.html
+│   ├── 02_perfilado.html
+│   ├── 03_transformacion_silver.html
+│   └── 04_metricas_calidad.html
+├── docs/
+│   ├── T1_Grupo_Memoria_AlbertoDeMingo_RobertoPascua.pdf
+│   └── arquitectura.png             # diagrama de la Figura 1 de la memoria
+├── src/                             # (vacío: no ha hecho falta extraer funciones)
+└── muestras/                        # (vacío: los ficheros de origen se descargan del portal)
 ```
+
+Los notebooks están guardados **con sus salidas**, y en `evidencias/` hay además una exportación HTML de cada uno ejecutado de principio a fin, para que se puedan revisar sin necesidad de ejecutarlos.
 
 ---
 
@@ -135,6 +144,14 @@ El respaldo solo se sobrescribe si la respuesta de la API trae todos los días y
 
 **Días con cero usos en BiciMAD.** Entre el 16 de marzo y el 21 de abril de 2020 BiciMAD tiene 37 días con cero usos. Coinciden con el confinamiento, así que son datos reales y no errores; se marcan para revisarlos en silver.
 
+**Orden de las transformaciones.** En `03` la meteorología se procesa **antes** que los accidentes, porque `silver_accidentes` la necesita para comprobar la integridad referencial del día.
+
+**Duplicados exactos.** Las 1.988 filas duplicadas se retiran y no van a cuarentena, porque no hay nada que revisar en ellas. Es una decisión discutible y se deja escrita: al no haber identificador de persona, dos personas con el mismo perfil en el mismo expediente son indistinguibles de un error de carga (1.063 de esas filas están en accidentes de un solo vehículo).
+
+**Lo que no se corrige, se marca.** Dos columnas booleanas señalan casos dudosos sin tocar el dato: `lluvia_no_confirmada` en accidentes (91 filas en las que el parte declara lluvia, granizo o nieve y Open-Meteo da 0 mm ese día) y `sin_servicio` en BiciMAD (los 37 días de cero usos de 2020). No sabemos cuál de las dos fuentes se equivoca, así que no se decide por ellas.
+
+**Acumulados de BiciMAD.** `silver_bicimad` no conserva los acumulados de la fuente (del mes, del año y desde el inicio): son recalculables a partir de los usos diarios. `anio` y `mes` sí se conservan, porque vienen como columnas propias del Excel.
+
 ---
 
 ## 8. Problemas de calidad detectados
@@ -162,28 +179,117 @@ Los controles de integridad entre fuentes salen limpios: todos los días con acc
 
 ---
 
-## 9. Tablas que genera el pipeline
+## 9. Reglas de limpieza y cuarentena
+
+El notebook `03_transformacion_silver` aplica **18 reglas** (`R01`–`R18`), en este orden: `R01`–`R05` sobre meteorología, `R06`–`R15` sobre accidentes y `R16`–`R18` sobre BiciMAD. El catálogo completo, con la dimensión y la acción de cada una, está en el **apartado 7 de la memoria** (`docs/`). Resumen de lo que hacen:
+
+| Acción | Reglas | Qué pasa con la fila |
+|---|---|---|
+| Corregir | `R01`, `R06`–`R13`, `R16` | Tipado, deduplicación, nulos reales, erratas y booleanos. La fila se queda en silver |
+| Cuarentena | `R02`–`R05`, `R14`, `R17` | La fila entera se copia a `silver_<entidad>_cuarentena` con el `motivo` y la `fecha_ingesta`, y no entra en silver |
+| Marcar | `R15`, `R18` | La fila entra en silver con una columna booleana que señala el caso dudoso |
+
+**Ninguna fila se pierde.** El motivo de cuarentena es el primero que se cumple, en el orden del catálogo, y en las tres fuentes un `assert` comprueba que `silver + cuarentena (+ duplicados) = bronze`:
+
+| Fuente | Bronze | Silver | Cuarentena | Duplicados retirados | Motivos de cuarentena |
+|---|---|---|---|---|---|
+| Accidentes | 47.053 | 45.065 | 0 | 1.988 | fecha o `fecha_hora` no válidas · distrito fuera de 1-21 · día sin meteorología |
+| BiciMAD | 3.999 | 3.053 | 946 | 0 | fila sin fecha (año 1900) · usos no numéricos · `usos_total` ≠ anual + ocasional |
+| Meteorología | 365 | 365 | 0 | 0 | fecha no válida · valor no numérico · lluvia negativa · temperaturas incoherentes |
+
+---
+
+## 10. Capa silver y restricciones Delta
+
+Las tres tablas silver van tipadas, en `snake_case`, con comentario en la tabla y en las columnas clave, etiqueta `capa` (`silver` / `cuarentena`) y etiqueta `pii = true` en `rango_edad`, `sexo` y `lesividad`.
+
+| Tabla | Filas | Periodo | Columnas añadidas |
+|---|---|---|---|
+| `silver_accidentes` | 45.065 | 01/01/2022 00:25 – 31/12/2022 23:45 | `fecha_hora` (timestamp), booleanos de alcohol y droga, `lluvia_no_confirmada` |
+| `silver_bicimad` | 3.053 | 23/06/2014 – 31/10/2022 | `sin_servicio` |
+| `silver_meteorologia` | 365 | 01/01/2022 – 31/12/2022 | — |
+
+Seis restricciones Delta protegen las tablas:
+
+| Tabla | Restricción | Tipo |
+|---|---|---|
+| `silver_accidentes` | `fecha_hora` | `NOT NULL` |
+| `silver_accidentes` | `distrito_valido` — `cod_distrito` entre 1 y 21 | `CHECK` |
+| `silver_bicimad` | `fecha` | `NOT NULL` |
+| `silver_bicimad` | `usos_no_negativos` — `usos_total >= 0` | `CHECK` |
+| `silver_meteorologia` | `lluvia_no_negativa` — `precipitacion_mm >= 0` | `CHECK` |
+| `silver_meteorologia` | `temperaturas_coherentes` — `temp_min_c <= temp_max_c` | `CHECK` |
+
+El notebook `03` incluye la **prueba de rechazo**: un `INSERT` con `usos_total = -1` en `silver_bicimad` es rechazado por Delta y la tabla sigue con 3.053 filas antes y después.
+
+---
+
+## 11. Métricas de calidad antes y después
+
+El notebook `04_metricas_calidad` guarda diez métricas en la tabla Delta `calidad_metricas`, con las columnas `tabla`, `columna`, `dimension`, `metrica`, `valor_antes`, `valor_despues` y `fecha_calculo`. «Antes» se mide sobre bronze y «después» sobre silver.
+
+| Tabla | Columna | Dimensión | Métrica | Antes | Después |
+|---|---|---|---|---|---|
+| accidentes | (fila) | Unicidad | % de filas no duplicadas | 95,77 | 100,00 |
+| accidentes | `hora` / `fecha_hora` | Consistencia | % con forma `HH:mm:ss` → % con `fecha_hora` válida | 76,60 | 100,00 |
+| accidentes | `estado_meteorologico` | Consistencia | % de valores del catálogo o nulos | 86,23 | 100,00 |
+| accidentes | `positiva_alcohol` | Validez | % de valores válidos | 99,53 | 100,00 |
+| accidentes | `lesividad` | Completitud | % con dato real | 52,93 | 54,51 |
+| accidentes | `rango_edad` | Completitud | % con dato real | 89,00 | 91,31 |
+| accidentes | `fecha` | Integridad referencial | % de accidentes cuyo día está en meteorología | 100,00 | 100,00 |
+| accidentes | `fecha` | Integridad referencial | % de accidentes cuyo día tiene dato de BiciMAD | 81,15 | 81,10 |
+| bicimad | `fecha` | Validez | % de filas con fecha válida | 76,34 | 100,00 |
+| meteorologia | `precipitacion_mm` | Validez | % de días con precipitación ≥ 0 | 100,00 | 100,00 |
+
+**«Dato real» no cuenta `NULL`, `Desconocido`, `Se desconoce` ni `Sin especificar`**, tampoco en bronze. Si se contaran como valores presentes, bronze parecería completo al 100 % y la métrica no diría nada.
+
+**Controles automáticos.** El notebook se detiene con un `assert` si falta alguna de las cuatro dimensiones que exige el enunciado, si una métrica crítica (unicidad, validez o consistencia) empeora, o si alguna de ellas no llega al 100 % en silver.
+
+**Lo que no mejora, y por qué.** La completitud de `lesividad` sube del 52,93 % al 54,51 % y la de `rango_edad` del 89,00 % al 91,31 %: casi nada, porque limpiar no crea información. La integridad con BiciMAD incluso baja una décima (81,15 → 81,10), ya que los 61 días que faltan en la fuente siguen faltando y al retirar los duplicados cambia el denominador. No se rellenan días para que la métrica luzca mejor.
+
+---
+
+## 12. Tablas que genera el pipeline
 
 | Tabla | Capa | Contenido |
 |---|---|---|
 | `bronze_accidentes` | Bronze | CSV de accidentes tal cual llega, todo como texto (47.053 filas × 22 columnas) |
 | `bronze_bicimad` | Bronze | Hoja `Tabla usos` del Excel de BiciMAD, todo como texto (3.999 × 24) |
 | `bronze_meteorologia` | Bronze | Una fila por día de Open-Meteo (365 × 14) |
-| `silver_*` | Silver | Tablas limpias, tipadas y conformes |
-| `silver_*_cuarentena` | Silver | Registros que no se pueden corregir de forma fiable, con su motivo |
-| `calidad_metricas` | — | Métricas de calidad antes y después de la limpieza |
+| `silver_accidentes` | Silver | Accidentes limpios y tipados (45.065) |
+| `silver_bicimad` | Silver | Usos diarios limpios y tipados (3.053) |
+| `silver_meteorologia` | Silver | Meteorología diaria limpia y tipada (365) |
+| `silver_accidentes_cuarentena` | Silver | Filas no corregibles con su `motivo` (0) |
+| `silver_bicimad_cuarentena` | Silver | Filas no corregibles con su `motivo` (946) |
+| `silver_meteorologia_cuarentena` | Silver | Filas no corregibles con su `motivo` (0) |
+| `calidad_metricas` | — | Las diez métricas antes y después (10 filas) |
 
 Todas las tablas bronze llevan dos columnas de trazabilidad: `_ingest_ts` (momento de la carga) y `_source_file` (fichero de origen). La tabla de accidentes, que se lee con Spark, lleva además `_corrupt_record`, para no perder los registros que no se puedan interpretar. Los JSON de Open-Meteo también se leen en modo `PERMISSIVE` para detectar respuestas corruptas antes de construir la tabla.
 
+El listado completo de las diez tablas, con la salida de `SHOW TABLES` y de `DESCRIBE DETAIL` sobre cada una, está al final del notebook `04_metricas_calidad`.
+
 ---
 
-## 10. Estado del proyecto
+## 13. Estado del proyecto
 
 | Fase | Notebook | Estado |
 |---|---|---|
 | Configuración | `00_config` | Completado |
 | Extracción y capa bronze | `01_extraccion_bronze` | Completado |
 | Perfilado y diagnóstico | `02_perfilado` | Completado |
-| Reglas de limpieza y capa silver | `03_transformacion_silver` | Pendiente |
-| Métricas de calidad | `04_metricas_calidad` | Pendiente |
-| Memoria e informe de calidad | `docs/` | Pendiente |
+| Reglas de limpieza y capa silver | `03_transformacion_silver` | Completado |
+| Métricas de calidad | `04_metricas_calidad` | Completado |
+| Memoria e informe de calidad | `docs/` | Completado |
+
+El Trabajo 1 está cerrado. La entrega corresponde a la etiqueta **`entrega-t1`**.
+
+---
+
+## 14. Equipo
+
+| Integrante | Parte del pipeline |
+|---|---|
+| Alberto de Mingo Martín | `00_config`, `01_extraccion_bronze` y `02_perfilado` · README |
+| Roberto Pascua | `03_transformacion_silver` y `04_metricas_calidad` |
+
+La memoria (`docs/`) se ha escrito entre los dos. La declaración de uso de IA está en su apartado 13.
