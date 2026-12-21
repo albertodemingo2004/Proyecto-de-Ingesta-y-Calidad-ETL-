@@ -23,8 +23,7 @@ Thumbs.db
 *.json
 *.parquet
 
-# Excepciones: las muestras pequenas de prueba y la configuracion de
-# Databricks si se pueden versionar
-!muestras/*.csv
-!muestras/*.json
+# Excepciones: el JSON de respaldo de Open-Meteo (para ejecutar el
+# pipeline sin conexion a la API) y la configuracion de Databricks
+!respaldo/*.json
 !.databricks/**
