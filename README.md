@@ -136,6 +136,10 @@ Para crearlo, añadir en **Jobs & Pipelines** una tarea de tipo Notebook por cad
 
 El respaldo solo se sobrescribe si la respuesta de la API trae todos los días y todas las variables pedidas, para no pisar una copia buena con una incompleta.
 
+**Ejecutar sin conexión en un workspace limpio.** El volumen empieza vacío: antes de lanzar el `01` hay que subir `respaldo/open_meteo_madrid_2022.json` a la carpeta `meteorologia/` del volumen.
+
+**Cambiar el periodo.** El pipeline se ha ejecutado y comprobado con el periodo por defecto (todo 2022). El JSON guardado se identifica por el año: si se acorta el periodo dentro de 2022, en modo `cache` se reutiliza el fichero de 365 días y el control del `01` falla.
+
 ---
 
 ## 7. Decisiones de diseño y limitaciones
@@ -207,7 +211,7 @@ El notebook `03_transformacion_silver` aplica **18 reglas** (`R01`–`R18`), en 
 
 | Fuente | Bronze | Silver | Cuarentena | Duplicados retirados | Motivos de cuarentena |
 |---|---|---|---|---|---|
-| Accidentes | 47.053 | 45.065 | 0 | 1.988 | fecha o `fecha_hora` no válidas · distrito fuera de 1-21 · día sin meteorología |
+| Accidentes | 47.053 | 45.065 | 0 | 1.988 | registro corrupto · fecha o `fecha_hora` no válidas · distrito fuera de 1-21 · día sin meteorología |
 | BiciMAD | 3.999 | 3.053 | 946 | 0 | fila sin fecha (año 1900) · usos no numéricos · `usos_total` ≠ anual + ocasional |
 | Meteorología | 365 | 365 | 0 | 0 | fecha no válida · valor no numérico · lluvia negativa · temperaturas incoherentes |
 
