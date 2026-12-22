@@ -1,14 +1,14 @@
-# Pipeline de ingesta y calidad del dato · Movilidad en Madrid
+# Pipeline de datos y modelo dimensional · Movilidad en Madrid
 
-Trabajo en grupo 1 de la asignatura **Extracción, Transformación y Carga (ETL)** · Máster Universitario en Ciencia de Datos e Inteligencia Artificial · CUNEF Universidad · Curso 2026-27.
+Trabajos en grupo 1 y 2 de la asignatura **Extracción, Transformación y Carga (ETL)** · Máster Universitario en Ciencia de Datos e Inteligencia Artificial · CUNEF Universidad · Curso 2026-27.
 
-El proyecto construye las capas **bronze** y **silver** de un lakehouse sobre tres fuentes reales de datos abiertos: el detalle de los accidentes de tráfico registrados por la Policía Municipal de Madrid, los usos diarios del servicio público de bicicleta BiciMAD y la meteorología diaria histórica de Madrid. El periodo de estudio es el año **2022 completo, del 1 de enero al 31 de diciembre** (365 días).
+El proyecto construye las capas **bronze**, **silver** (Trabajo 1) y **gold** (Trabajo 2) de un lakehouse sobre tres fuentes reales de datos abiertos: el detalle de los accidentes de tráfico registrados por la Policía Municipal de Madrid, los usos diarios del servicio público de bicicleta BiciMAD y la meteorología diaria histórica de Madrid. El periodo de estudio es el año **2022 completo, del 1 de enero al 31 de diciembre** (365 días).
 
 ---
 
 ## 1. Dominio y preguntas analíticas
 
-Queremos preparar datos fiables para poder responder después (en el Trabajo 2, con SQL):
+Preguntas que se responden con SQL sobre la capa gold (`notebooks/08_preguntas_negocio`):
 
 1. ¿Hay más accidentes de tráfico los días de lluvia?
 2. ¿Cómo influye la temperatura en el uso diario de BiciMAD?
@@ -37,7 +37,7 @@ El conjunto de accidentes es responsabilidad de la Dirección General de la Poli
 ## 3. Requisitos
 
 - **Databricks Free Edition** (cómputo *serverless*, solo Python y SQL).
-- **Unity Catalog**: catálogo `workspace`. El notebook `00_config` crea el esquema y el volumen si no existen.
+- **Unity Catalog**: catálogo `workspace` (parámetro `catalogo`). El notebook `00_config` crea el esquema y el volumen si no existen.
 - **Librería `xlrd`**: el fichero de BiciMAD es un `.xls` antiguo y pandas solo sabe leerlo con esta librería, que no viene instalada. El notebook `01` la instala en su primera celda con `%pip install xlrd`. Esa celda tiene que ejecutarse **antes** de `%run ./00_config`, porque `%pip` reinicia el intérprete de Python y borraría las variables de configuración.
 - **Salida a Internet** para la API de Open-Meteo. Si no está disponible, el pipeline funciona igualmente con el JSON de respaldo guardado en el volumen (ver §6).
 
@@ -50,27 +50,25 @@ El conjunto de accidentes es responsabilidad de la Dirección General de la Poli
 ├── README.md
 ├── .gitignore
 ├── notebooks/
-│   ├── 00_config.ipynb              # catálogo, esquema, rutas y parámetros
+│   ├── 00_config.ipynb              # catálogo, esquema, rutas y parámetros (widgets)
 │   ├── 01_extraccion_bronze.ipynb   # extracción de las 3 fuentes y tablas bronze
 │   ├── 02_perfilado.ipynb           # perfilado y diagnóstico de calidad
 │   ├── 03_transformacion_silver.ipynb
-│   └── 04_metricas_calidad.ipynb
-├── evidencias/                      # exportaciones HTML de los 5 notebooks ejecutados
-│   ├── 00_config.html
-│   ├── 01_extraccion_bronze.html
-│   ├── 02_perfilado.html
-│   ├── 03_transformacion_silver.html
-│   └── 04_metricas_calidad.html
+│   ├── 04_metricas_calidad.ipynb
+│   ├── 05_gold_dimensiones.ipynb    # dimensiones (una SCD2)
+│   ├── 06_gold_hechos.ipynb         # hechos con MERGE y tabla resumen
+│   ├── 07_gold_calidad.ipynb        # reglas de calidad de gold
+│   └── 08_preguntas_negocio.ipynb   # las 5 preguntas en SQL
+├── evidencias/                      # exportaciones HTML de los notebooks ejecutados
 ├── docs/
 │   ├── T1_Grupo_Memoria_AlbertoDeMingo_RobertoPascua.pdf
-│   └── arquitectura.png             # diagrama de la Figura 1 de la memoria
-├── src/                             # (vacío: no ha hecho falta extraer funciones)
-└── muestras/                        # (vacío: los ficheros de origen se descargan del portal)
+│   ├── arquitectura.png             # diagrama de arquitectura
+│   ├── job_pipeline.yml             # definición del Job
+│   ├── job_grafo.png
+│   └── job_ejecucion.png
+└── respaldo/
+    └── open_meteo_madrid_2022.json  # copia de la respuesta de Open-Meteo
 ```
-
-Los notebooks están guardados **con sus salidas**, y en `evidencias/` hay además una exportación HTML de cada uno ejecutado de principio a fin, para que se puedan revisar sin necesidad de ejecutarlos.
-
----
 
 ## 5. Cómo ejecutar el pipeline
 
@@ -89,14 +87,29 @@ Los notebooks están guardados **con sus salidas**, y en `evidencias/` hay adem�
 
    | Orden | Notebook | Qué hace |
    |---|---|---|
-   | 1 | `01_extraccion_bronze` | Lee las tres fuentes y crea las tablas bronze. Carga `00_config` con `%run` |
-   | 2 | `02_perfilado` | Perfila las tablas bronze y diagnostica los problemas de calidad |
+   | 1 | `01_extraccion_bronze` | Lee las tres fuentes y crea las tablas bronze |
+   | 2 | `02_perfilado` | Perfila bronze (no forma parte del Job) |
    | 3 | `03_transformacion_silver` | Limpieza, cuarentena y capa silver |
    | 4 | `04_metricas_calidad` | Métricas de calidad antes y después |
+   | 5 | `05_gold_dimensiones` | Dimensiones de gold |
+   | 6 | `06_gold_hechos` | Tablas de hechos y resumen diario |
+   | 7 | `07_gold_calidad` | Comprobaciones de gold; se detiene si alguna falla |
+   | 8 | `08_preguntas_negocio` | Consultas SQL sobre gold |
 
    `00_config` no se ejecuta por separado: lo invocan los demás con `%run ./00_config`.
 
-3. **Repetir la ejecución no duplica datos.** Las tres escrituras bronze son `overwrite` y el notebook `01` lo comprueba por sí mismo: guarda una huella de cada tabla (filas y claves distintas), vuelve a escribir y verifica con `assert` que la huella no ha cambiado.
+3. **Repetir la ejecución no duplica datos.** Bronze, silver y las dimensiones SCD1 se reescriben con `overwrite`; `dim_distrito` se actualiza con `MERGE` (SCD2) y los hechos con `MERGE` por la clave del grano.
+
+### Job de Databricks
+
+El Job `pipeline_movilidad_madrid` (definición en `docs/job_pipeline.yml`) tiene seis tareas con cómputo *serverless*:
+
+```
+bronze → silver → gold_dimensiones → gold_hechos → gold_calidad
+                └→ metricas_calidad
+```
+
+Para crearlo, añadir en **Jobs & Pipelines** una tarea de tipo Notebook por cada paso, con esas dependencias, y los cuatro parámetros de la §6 como *Job parameters*. Las rutas de `job_pipeline.yml` apuntan a la carpeta de un usuario: hay que cambiarlas por la propia. Después, **Run now**.
 
 ---
 
@@ -104,9 +117,10 @@ Los notebooks están guardados **con sus salidas**, y en `evidencias/` hay adem�
 
 | Parámetro | Valor por defecto | Para qué sirve |
 |---|---|---|
-| `CATALOG`, `SCHEMA`, `VOLUME` | `workspace`, `movilidad_madrid`, `raw` | Destino en Unity Catalog |
+| `catalogo`, `esquema` (widgets) | `workspace`, `movilidad_madrid` | Destino en Unity Catalog |
+| `VOLUME` | `raw` | Volumen de los ficheros de origen |
 | `RUTA_ACCIDENTES`, `RUTA_BICIMAD` | fichero concreto dentro de cada carpeta | Se apunta al fichero y no a la carpeta, para no leer por error otros ficheros |
-| `FECHA_INI`, `FECHA_FIN` | `2022-01-01`, `2022-12-31` | Periodo de estudio. De aquí sale `DIAS_ESPERADOS` (365), que se usa en los controles automáticos |
+| `fecha_inicio`, `fecha_fin` (widgets) | `2022-01-01`, `2022-12-31` | Periodo de estudio. De aquí sale `DIAS_ESPERADOS` (365), que se usa en los controles automáticos |
 | `URL`, `VARS` | archivo histórico de Open-Meteo y 5 variables diarias | Petición a la API: temperatura máxima, mínima y media, precipitación total y viento máximo |
 | `TIMEZONE` | `Europe/Madrid` | Zona en la que pedimos los días a Open-Meteo (ver §7) |
 | `UBICACIONES` | Madrid (40.4168, -3.7038) | Puntos para los que se pide el tiempo. De aquí sale `TOTAL_METEO_ESPERADO` (365) |
@@ -186,7 +200,7 @@ El notebook `03_transformacion_silver` aplica **18 reglas** (`R01`–`R18`), en 
 | Acción | Reglas | Qué pasa con la fila |
 |---|---|---|
 | Corregir | `R01`, `R06`–`R13`, `R16` | Tipado, deduplicación, nulos reales, erratas y booleanos. La fila se queda en silver |
-| Cuarentena | `R02`–`R05`, `R14`, `R17` | La fila entera se copia a `silver_<entidad>_cuarentena` con el `motivo` y la `fecha_ingesta`, y no entra en silver |
+| Cuarentena | `R02`–`R05`, `R14`, `R17` | La fila original de bronze se copia a `silver_<entidad>_cuarentena` con el `motivo` y la `fecha_ingesta`, y no entra en silver |
 | Marcar | `R15`, `R18` | La fila entra en silver con una columna booleana que señala el caso dudoso |
 
 **Ninguna fila se pierde.** El motivo de cuarentena es el primero que se cumple, en el orden del catálogo, y en las tres fuentes un `assert` comprueba que `silver + cuarentena (+ duplicados) = bronze`:
@@ -231,15 +245,17 @@ El notebook `04_metricas_calidad` guarda diez métricas en la tabla Delta `calid
 | Tabla | Columna | Dimensión | Métrica | Antes | Después |
 |---|---|---|---|---|---|
 | accidentes | (fila) | Unicidad | % de filas no duplicadas | 95,77 | 100,00 |
-| accidentes | `hora` / `fecha_hora` | Consistencia | % con forma `HH:mm:ss` → % con `fecha_hora` válida | 76,60 | 100,00 |
-| accidentes | `estado_meteorologico` | Consistencia | % de valores del catálogo o nulos | 86,23 | 100,00 |
-| accidentes | `positiva_alcohol` | Validez | % de valores válidos | 99,53 | 100,00 |
+| accidentes | `hora` / `fecha_hora` | Consistencia | % de filas con fecha y hora interpretables | 100,00 | 100,00 |
+| accidentes | `estado_meteorologico` | Consistencia | % de valores en el catálogo o sin dato | 98,20 | 100,00 |
+| accidentes | `positiva_alcohol` | Validez | % de valores sí/no o sin dato | 100,00 | 100,00 |
 | accidentes | `lesividad` | Completitud | % con dato real | 52,93 | 54,51 |
 | accidentes | `rango_edad` | Completitud | % con dato real | 89,00 | 91,31 |
 | accidentes | `fecha` | Integridad referencial | % de accidentes cuyo día está en meteorología | 100,00 | 100,00 |
 | accidentes | `fecha` | Integridad referencial | % de accidentes cuyo día tiene dato de BiciMAD | 81,15 | 81,10 |
 | bicimad | `fecha` | Validez | % de filas con fecha válida | 76,34 | 100,00 |
 | meteorologia | `precipitacion_mm` | Validez | % de días con precipitación ≥ 0 | 100,00 | 100,00 |
+
+Antes y después se miden con la misma regla. Cada ejecución se añade a la tabla con su fecha.
 
 **«Dato real» no cuenta `NULL`, `Desconocido`, `Se desconoce` ni `Sin especificar`**, tampoco en bronze. Si se contaran como valores presentes, bronze parecería completo al 100 % y la métrica no diría nada.
 
@@ -262,34 +278,49 @@ El notebook `04_metricas_calidad` guarda diez métricas en la tabla Delta `calid
 | `silver_accidentes_cuarentena` | Silver | Filas no corregibles con su `motivo` (0) |
 | `silver_bicimad_cuarentena` | Silver | Filas no corregibles con su `motivo` (946) |
 | `silver_meteorologia_cuarentena` | Silver | Filas no corregibles con su `motivo` (0) |
-| `calidad_metricas` | — | Las diez métricas antes y después (10 filas) |
+| `calidad_metricas` | — | Las diez métricas antes y después (10 filas por ejecución) |
 
 Todas las tablas bronze llevan dos columnas de trazabilidad: `_ingest_ts` (momento de la carga) y `_source_file` (fichero de origen). La tabla de accidentes, que se lee con Spark, lleva además `_corrupt_record`, para no perder los registros que no se puedan interpretar. Los JSON de Open-Meteo también se leen en modo `PERMISSIVE` para detectar respuestas corruptas antes de construir la tabla.
 
-El listado completo de las diez tablas, con la salida de `SHOW TABLES` y de `DESCRIBE DETAIL` sobre cada una, está al final del notebook `04_metricas_calidad`.
+El listado de las tablas de bronze, silver y métricas, con la salida de `SHOW TABLES` y de `DESCRIBE DETAIL` sobre cada una, está al final del notebook `04_metricas_calidad`.
 
 ---
 
-## 13. Estado del proyecto
+## 13. Capa gold (Trabajo 2)
 
-| Fase | Notebook | Estado |
+Modelo en constelación: dos tablas de hechos que comparten `dim_fecha` y `dim_meteorologia`.
+
+| Tabla | Grano (una fila por…) | Filas |
 |---|---|---|
-| Configuración | `00_config` | Completado |
-| Extracción y capa bronze | `01_extraccion_bronze` | Completado |
-| Perfilado y diagnóstico | `02_perfilado` | Completado |
-| Reglas de limpieza y capa silver | `03_transformacion_silver` | Completado |
-| Métricas de calidad | `04_metricas_calidad` | Completado |
-| Memoria e informe de calidad | `docs/` | Completado |
+| `fact_accidente_persona` | persona implicada en un accidente de 2022 | 45.065 |
+| `fact_uso_bicimad_dia` | día de 2022 con datos de BiciMAD | 304 |
+| `gold_movilidad_diaria` | día de 2022 (tabla de consumo) | 365 |
 
-El Trabajo 1 está cerrado. La entrega corresponde a la etiqueta **`entrega-t1`**.
+| Dimensión | Tipo |
+|---|---|
+| `dim_fecha` | Generada, compartida |
+| `dim_meteorologia` | SCD1, compartida |
+| `dim_distrito` | **SCD2**: `nivel_siniestralidad` guarda historial; `nombre_distrito` se sobrescribe |
+| `dim_hora`, `dim_tipo_accidente`, `dim_vehiculo`, `dim_perfil_persona`, `dim_lesividad` | SCD1 |
+| `dim_condiciones` | Dimensión basura |
+
+Las claves subrogadas se calculan con `xxhash64` (la de `dim_fecha` es `yyyyMMdd` y la de `dim_hora`, la hora). El nivel de siniestralidad se recalcula cada trimestre con los accidentes del trimestre anterior.
+
+**Carga incremental.** Los hechos tienen una carga inicial y un lote posterior con `MERGE` que repite la última semana ya cargada. Al relanzar el mismo lote no se inserta ni actualiza nada.
+
+**Calidad.** `07_gold_calidad` comprueba 32 reglas (unicidad, integridad referencial, completitud, exactitud de la SCD2 y sumas de control) y guarda el resultado en `calidad_gold`.
+
+**Limitaciones.** BiciMAD no tiene noviembre ni diciembre; no publica datos por distrito ni por hora; solo se marcan los festivos nacionales; enero a marzo aparece como «sin clasificar» porque no hay datos de 2021.
+
+La entrega del Trabajo 2 corresponde a la etiqueta **`entrega-t2`**.
 
 ---
 
 ## 14. Equipo
 
-| Integrante | Parte del pipeline |
-|---|---|
-| Alberto de Mingo Martín | `00_config`, `01_extraccion_bronze` y `02_perfilado` · README |
-| Roberto Pascua | `03_transformacion_silver` y `04_metricas_calidad` |
+| Integrante | Trabajo 1 | Trabajo 2 |
+|---|---|---|
+| Alberto de Mingo Martín | `00_config`, `01_extraccion_bronze`, `02_perfilado` · README | Correcciones de silver y métricas, `05`–`07` y parámetros |
+| Roberto Pascua | `03_transformacion_silver`, `04_metricas_calidad` | Job, `08_preguntas_negocio`, arquitectura · README |
 
-La memoria (`docs/`) se ha escrito entre los dos. La declaración de uso de IA está en su apartado 13.
+La declaración de uso de IA está en el apartado 13 de la memoria.
